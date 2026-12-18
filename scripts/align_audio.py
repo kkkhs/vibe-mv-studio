@@ -15,6 +15,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import wave
 from pathlib import Path
@@ -27,7 +28,8 @@ HIGHLIGHT_MARK_RE = re.compile(r"\*\*(.+?)\*\*")
 
 
 def find_ffmpeg(repo_root: Path) -> str | None:
-    compositor_candidates = list((repo_root / "node_modules" / "@remotion").glob("compositor-*/ffmpeg"))
+    exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    compositor_candidates = list((repo_root / "node_modules" / "@remotion").glob(f"compositor-*/{exe}"))
     for cand in compositor_candidates:
         if cand.is_file():
             return str(cand)
@@ -43,7 +45,7 @@ def run_ffmpeg(ffmpeg_bin: str, args: list[str]) -> subprocess.CompletedProcess[
     env = os.environ.copy()
     for var in ("DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH"):
         prev = env.get(var, "")
-        env[var] = f"{bin_dir}:{prev}" if prev else bin_dir
+        env[var] = f"{bin_dir}{os.pathsep}{prev}" if prev else bin_dir
     return subprocess.run(
         [ffmpeg_bin, *args],
         cwd=bin_dir,
@@ -314,6 +316,8 @@ def main() -> None:
     parser.add_argument("--song", required=True, help="Target song slug under songs/<slug>/")
     parser.add_argument("--audio", required=True, help="Path to local MP3/WAV/M4A/FLAC file")
     parser.add_argument("--lrc", help="Optional path to local .lrc file (supports **keyword** highlights)")
+    parser.add_argument("--auto-lrc", action="store_true", help="Extract soft or hardcoded video subtitles to LRC when --lrc is omitted")
+    parser.add_argument("--lrc-lang", choices=["auto", "zh", "en", "bilingual"], default="auto", help="Subtitle language mode for --auto-lrc")
     parser.add_argument("--start", type=float, default=None, help="Optional trim start in seconds")
     parser.add_argument("--end", type=float, default=None, help="Optional trim end in seconds")
     parser.add_argument("--bpm", type=float, default=110.0, help="Estimated/known BPM (default: 110)")
@@ -345,11 +349,38 @@ def main() -> None:
 
     lyrics_out = song_dir / "lyrics.json"
     lyrics_count = 0
+    lrc_extracted = False
+    lrc_method: str | None = None
+    lrc_error: str | None = None
+    resolved_lrc: Path | None = None
     if args.lrc:
-        lrc_path = Path(args.lrc).expanduser().resolve()
-        if not lrc_path.is_file():
-            raise SystemExit(f"LRC file not found: {lrc_path}")
-        lyrics = parse_lrc(lrc_path, float(beats["durationSec"]), trim_start=args.start or 0.0)
+        resolved_lrc = Path(args.lrc).expanduser().resolve()
+        if not resolved_lrc.is_file():
+            raise SystemExit(f"LRC file not found: {resolved_lrc}")
+    elif args.auto_lrc:
+        scripts_dir = str(Path(__file__).resolve().parent)
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from extract_lrc import extract_lrc
+
+        extracted_path = song_dir / "extracted.lrc"
+        ext_res = extract_lrc(
+            video_path=audio_path,
+            out_lrc=extracted_path,
+            repo_root=repo_root,
+            start_sec=args.start,
+            end_sec=args.end,
+            lang=args.lrc_lang,
+        )
+        lrc_method = ext_res.get("method")
+        if ext_res.get("ok") and extracted_path.is_file():
+            resolved_lrc = extracted_path
+            lrc_extracted = True
+        else:
+            lrc_error = str(ext_res.get("error") or "Subtitle extraction failed")
+
+    if resolved_lrc:
+        lyrics = parse_lrc(resolved_lrc, float(beats["durationSec"]), trim_start=args.start or 0.0)
         lyrics_out.write_text(json.dumps(lyrics, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         lyrics_count = len(lyrics)
     elif lyrics_out.is_file():
@@ -373,6 +404,9 @@ def main() -> None:
         "kicksCount": len(beats["kicks"]),
         "snaresCount": len(beats["snares"]),
         "lyricsCount": lyrics_count,
+        "lrcExtracted": lrc_extracted,
+        "lrcMethod": lrc_method,
+        **({"lrcError": lrc_error} if lrc_error else {}),
     }
 
     if args.json_out:
@@ -381,8 +415,10 @@ def main() -> None:
         print(f"[align] {args.song} | {beats['durationSec']}s @ {beats['bpm']} BPM")
         print(f"        WAV   -> {public_wav}")
         print(f"        Beats -> {beats_out} (kicks={len(beats['kicks'])}, snares={len(beats['snares'])})")
-        if args.lrc:
-            print(f"        LRC   -> {lyrics_out} ({lyrics_count} lines)")
+        if resolved_lrc:
+            print(f"        LRC   -> {lyrics_out} ({lyrics_count} lines{', ' + lrc_method if lrc_method else ''})")
+        elif lrc_error:
+            print(f"        LRC   -> skipped ({lrc_error})")
 
 
 if __name__ == "__main__":

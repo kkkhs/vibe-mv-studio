@@ -74,7 +74,7 @@ npm run demo:render
 
 ## 换成自己的歌
 
-只有 1 张图 + 1 个 MP3，没有 LRC？图片只参考角色和氛围，不会拿一张图撑整首。没生图工具，助手会自动用 `PixelCanvas` 或 `ComicStage` 写多幕动画；有生图工具则先做一组画风统一的分镜底图，再用 `CinemaArtStage`。没歌词先询问或核对；想做纯音乐或无字幕 MV，就不传 `--lrc` 对齐音频，设 `instrumental: true`、`lyrics: []`，审计加 `--instrumental`，按 `beats.json` 的节拍与能量分幕。渲染完跑 `npm run verify:render`，确认交付的是有音轨、画面确实在变的视频。
+只有视频文件，或仅有 1 个 MP3 + 1 张图而没有 `.lrc`？若本地视频自带有软字幕或硬字幕，直接给 `scripts/align_audio.py` 加 `--auto-lrc`（可选 `--lrc-lang auto|zh|en|bilingual`）或单独运行 `scripts/extract_lrc.py`，即可按“内嵌字幕轨道优先 -> 像素差分跳帧 + macOS Vision / RapidOCR / WinRT 识别 -> 可选 Whisper `--asr-fallback`”自动生成 LRC。纯参考图也不会拿一张图撑整首：没生图工具时助手会自动用 `PixelCanvas` 或 `ComicStage` 写多幕动画；有生图工具时则制作分镜底图与去背主角层，配合 `AtmosphereLayers.tsx`（`LivingSubjectLayer`、`SpotlightBeams`、`DriftingSmokePlumes`、`TumblingCards3D`、`PerspectiveGridFloor`、`ComicLightningFx`）、`MotionLayers.tsx`（`CelSpriteLayer`、`ParallaxLayer`、`ComicSfxBurst`）与 `prepare_sprite.py` 实现 60fps 自然动态；想做纯音乐或无字幕 MV 时不传 `--lrc`，设 `instrumental: true`、`lyrics: []` 并以 `--instrumental` 审计。渲染完跑 `npm run verify:render` 确认音画与动态帧正常。
 
 给助手本地音频和 LRC，让它先读全曲，选画风、写分镜，给你看关键帧，再渲染。整首歌可以直接制作；选片段时也先读完整歌词。
 
@@ -82,6 +82,8 @@ npm run demo:render
 
 ```bash
 python3 scripts/align_audio.py --song my_song --audio /path/song.wav --lrc /path/song.lrc --bpm 110 --json
+# 若本地视频自带有字幕，可自动提词并对齐：
+python3 scripts/align_audio.py --song my_song --audio /path/mv.mkv --bpm 110 --auto-lrc --lrc-lang auto --json
 npm run audit:song -- --song my_song --strict --v4
 npm run typecheck
 npx remotion still src/index.ts MySongMV songs/my_song/renders/check.png --frame=90
@@ -100,5 +102,6 @@ node scripts/make_cover.mjs --frame songs/my_song/renders/check.png --title "Son
 - [Quality gates](./docs/QUALITY_GATES.md)
 - [Aspect presets](./src/presets/aspects.ts)
 - [Comic Stage](./src/engine/ComicStage.tsx) / [Cinema Stage](./src/engine/CinemaArtStage.tsx)
+- [动态与氛围图层](./src/engine/AtmosphereLayers.tsx) / [精灵去背工具](./scripts/prepare_sprite.py) / [视频自动提词](./scripts/extract_lrc.py)
 
 [MIT](./LICENSE)

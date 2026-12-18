@@ -7,6 +7,13 @@ export interface ComicStageProps {
   frame: number;
   beat: BeatSample;
   children?: React.ReactNode;
+  /** Optional individual panel contents rendered sequentially with clip-paths matching `panel` */
+  panels?: React.ReactNode[];
+  /** Optional foreground breakout layer rendered ON TOP of the comic panel ink borders */
+  breakout?: React.ReactNode;
+  sceneTimeSec?: number;
+  staggerSec?: number;
+  impactFlash?: boolean;
   panel?: ComicPanel;
   halftone?: boolean;
   speedlines?: boolean;
@@ -16,17 +23,69 @@ export interface ComicStageProps {
   fps?: number;
 }
 
+function panelClipPath(panel: ComicPanel, index: number, portrait: boolean): string | undefined {
+  if (panel === 'split_vertical') {
+    return index === 0 ? 'polygon(0 0, 50% 0, 50% 100%, 0 100%)' : 'polygon(50% 0, 100% 0, 100% 100%, 50% 100%)';
+  }
+  if (panel === 'diagonal_slash') {
+    return index === 0 ? 'polygon(0 0, 63% 0, 36% 100%, 0 100%)' : 'polygon(63% 0, 100% 0, 100% 100%, 36% 100%)';
+  }
+  if (panel === 'triptych') {
+    if (portrait) {
+      if (index === 0) return 'polygon(0 0, 100% 0, 100% 33.33%, 0 33.33%)';
+      if (index === 1) return 'polygon(0 33.33%, 100% 33.33%, 100% 66.66%, 0 66.66%)';
+      return 'polygon(0 66.66%, 100% 66.66%, 100% 100%, 0 100%)';
+    }
+    if (index === 0) return 'polygon(0 0, 33.33% 0, 33.33% 100%, 0 100%)';
+    if (index === 1) return 'polygon(33.33% 0, 66.66% 0, 66.66% 100%, 33.33% 100%)';
+    return 'polygon(66.66% 0, 100% 0, 100% 100%, 66.66% 100%)';
+  }
+  if (panel === 'zoom_insert' && index >= 1) {
+    return 'polygon(68.75% 6.5%, 94.75% 6.5%, 94.75% 43.5%, 68.75% 43.5%)';
+  }
+  return undefined;
+}
+
 /** Native 1080p vector treatment; children provide the song's subjects and panel contents. */
-export const ComicStage: React.FC<ComicStageProps> = ({ frame, beat, children, panel = 'single', halftone = true, speedlines = true, splatter = true, vhs = true, timestamp, fps = 60 }) => {
+export const ComicStage: React.FC<ComicStageProps> = ({ frame, beat, children, panels, breakout, sceneTimeSec, staggerSec = 0.18, impactFlash = false, panel = 'single', halftone = true, speedlines = true, splatter = true, vhs = true, timestamp, fps = 60 }) => {
   const { width, height } = useVideoConfig();
   const portrait = height > width;
   const id = useId().replace(/:/g, '');
   const pulse = Math.max(0, Math.min(1, beat.heavyDrop + beat.snarePulse));
+  const flashOn = impactFlash && (beat.heavyDrop > 0.72 || beat.snarePulse > 0.88);
+  const tSec = sceneTimeSec ?? frame / Math.max(1, fps);
   const tearY = (Math.floor(frame / 4) * 137 % Math.max(1, height - 80)) + 30;
   const seconds = Math.floor(Math.max(0, frame) / Math.max(1, fps));
   const clock = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+  const vhsFilter = vhs ? 'drop-shadow(-2px 0 rgba(218,18,47,0.35)) drop-shadow(2px 0 rgba(37,209,215,0.3))' : undefined;
   return <div style={{ position: 'relative', width, height, overflow: 'hidden', background: '#eee9df' }}>
-    <div style={{ position: 'absolute', inset: 0, filter: vhs ? 'drop-shadow(-2px 0 rgba(218,18,47,0.35)) drop-shadow(2px 0 rgba(37,209,215,0.3))' : undefined }}>{children}</div>
+    <div style={{ position: 'absolute', inset: 0, filter: vhsFilter }}>
+      {children}
+      {panels && panels.map((node, idx) => {
+        const localT = Math.max(0, tSec - idx * staggerSec);
+        const appear = Math.min(1, localT / 0.18);
+        const eased = 1 - Math.pow(1 - appear, 3);
+        const slam = 1 + (1 - eased) * 0.06;
+        const txPct = idx === 0 ? -4.5 * (1 - eased) : idx === 1 ? 5.5 * (1 - eased) : 0;
+        const tyPct = idx === 1 ? -3.0 * (1 - eased) : idx >= 2 ? 4.0 * (1 - eased) : 0;
+        const clip = panelClipPath(panel, idx, portrait);
+        return (
+          <div
+            key={idx}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              clipPath: clip,
+              opacity: eased,
+              transform: `translate3d(${txPct.toFixed(3)}%, ${tyPct.toFixed(3)}%, 0) scale(${slam.toFixed(4)})`,
+              transformOrigin: 'center center',
+            }}
+          >
+            {node}
+          </div>
+        );
+      })}
+    </div>
     <svg viewBox={`0 0 ${width} ${height}`} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
       <defs><pattern id={id} width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="2" fill="#080808" /></pattern></defs>
       {halftone && <rect width={width} height={height} fill={'url(#' + id + ')'} opacity="0.16" />}
@@ -43,6 +102,10 @@ export const ComicStage: React.FC<ComicStageProps> = ({ frame, beat, children, p
         {panel === 'triptych' && <path d={portrait ? `M14 ${height / 3}H${width - 14}M14 ${height * 2 / 3}H${width - 14}` : `M${width / 3} 14V${height - 14}M${width * 2 / 3} 14V${height - 14}`} />}
         {panel === 'zoom_insert' && <rect x={width * 0.6875} y={height * 0.065} width={width * 0.26} height={height * 0.37} />}
       </g>
+    </svg>
+    {breakout && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', filter: vhsFilter }}>{breakout}</div>}
+    {flashOn && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: 'rgba(164, 8, 32, 0.22)', mixBlendMode: 'screen' }} />}
+    <svg viewBox={`0 0 ${width} ${height}`} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
       {vhs && <g>
         <rect x={Math.sin(frame * 1.7) * 24 - 30} y={tearY} width={width + 60} height={8 + pulse * 28} fill="#080808" opacity="0.4" />
         <path d={'M0 ' + (tearY - 5) + 'H' + width} stroke="#e82035" strokeWidth="4" opacity="0.5" />

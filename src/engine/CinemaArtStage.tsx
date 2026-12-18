@@ -1,11 +1,16 @@
 import React, { useId } from 'react';
-import { Img, staticFile, useVideoConfig } from 'remotion';
+import { Img, OffthreadVideo, staticFile, useVideoConfig } from 'remotion';
 import type { BeatSample, CameraMotion, SubtitleRenderProps } from './types';
 
 export type CinemaColorGrade = 'hk_90s' | 'warm_amber' | 'midnight_neon' | 'rain_blue';
+export type CinemaTransitionKind = 'dissolve' | 'warm_bloom' | 'zoom_settle';
 export interface CinemaArtStageProps {
-  artAsset: string;
+  artAsset?: string;
   prevArtAsset?: string;
+  videoAsset?: string;
+  videoPlaybackRate?: number;
+  videoStartFrom?: number;
+  transitionKind?: CinemaTransitionKind;
   frame: number;
   fps?: number;
   sceneTimeSec: number;
@@ -19,7 +24,9 @@ export interface CinemaArtStageProps {
   bokeh?: boolean;
   lightLeak?: boolean;
   chapter?: string;
+  chapterPosition?: 'center' | 'top_left';
   children?: React.ReactNode;
+  atmosphereOverlay?: React.ReactNode;
 }
 const grades: Record<CinemaColorGrade, string> = {
   hk_90s: 'sepia(0.24) saturate(0.78) contrast(1.12)',
@@ -30,10 +37,10 @@ const grades: Record<CinemaColorGrade, string> = {
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 export const CINEMA_BAR_HEIGHT = (1080 - 1920 / 2.35) / 2;
 
-/** Bounded offsets and >=1.16 scale leave at least 86px vertical / 154px horizontal overscan. */
+/** Bounded offsets, organic float, and >=1.16 scale leave overscan margin on 1080p/portrait. */
 export function cinemaCamera(motion: CameraMotion, progress: number, timeSec: number, pulse: number) {
   const p = clamp01(progress);
-  const eased = p * p * (3 - 2 * p);
+  const eased = 1 - Math.pow(1 - p, 3);
   let x = 0, y = 0, scale = 1.2;
   if (motion === 'push_in') scale = 1.16 + eased * 0.12;
   if (motion === 'pull_out') scale = 1.28 - eased * 0.12;
@@ -42,25 +49,39 @@ export function cinemaCamera(motion: CameraMotion, progress: number, timeSec: nu
   if (motion === 'tilt_up') y = 36 - eased * 72;
   if (motion === 'drift_float') { x = Math.sin(timeSec * 0.35) * 28; y = Math.cos(timeSec * 0.28) * 18; }
   if (motion === 'handheld') { x = Math.sin(timeSec * 7) * 5 + Math.sin(timeSec * 13) * 2; y = Math.cos(timeSec * 9) * 4; }
-  return { x, y, scale: scale + clamp01(pulse) * 0.004 };
+  const floatX = motion === 'static' ? 0 : Math.sin(timeSec * 0.55) * 6;
+  const floatY = motion === 'static' ? 0 : Math.cos(timeSec * 0.42) * 4;
+  const rot = motion === 'static' ? 0 : Math.sin(timeSec * 0.35) * 0.35;
+  return { x: x + floatX, y: y + floatY, scale: scale + clamp01(pulse) * 0.004, rot };
 }
 
-export const CinemaArtStage: React.FC<CinemaArtStageProps> = ({ artAsset, prevArtAsset, frame, fps = 60, sceneTimeSec, sceneDurationSec, beat, cameraMotion = 'push_in', colorGrade = 'hk_90s', letterbox = true, filmGrain = true, rain = false, bokeh = false, lightLeak = false, chapter, children }) => {
+export const CinemaArtStage: React.FC<CinemaArtStageProps> = ({ artAsset, prevArtAsset, videoAsset, videoPlaybackRate = 1, videoStartFrom = 0, transitionKind = 'dissolve', frame, fps = 60, sceneTimeSec, sceneDurationSec, beat, cameraMotion = 'push_in', colorGrade = 'hk_90s', letterbox = true, filmGrain = true, rain = false, bokeh = false, lightLeak = false, chapter, chapterPosition = 'center', children, atmosphereOverlay }) => {
   const { width, height } = useVideoConfig();
   const portrait = height > width;
   const barHeight = portrait ? height * 0.045 : Math.max(0, (height - width / 2.35) / 2);
   const id = useId().replace(/:/g, '');
   const camera = cinemaCamera(cameraMotion, sceneTimeSec / Math.max(0.1, sceneDurationSec), sceneTimeSec, beat.kickPulse);
-  const fade = clamp01(sceneTimeSec / 0.35);
+  const fade = clamp01(sceneTimeSec / 0.32);
+  const entryZoomBoost = transitionKind === 'zoom_settle' ? Math.pow(1 - clamp01(sceneTimeSec / 0.36), 3) * 0.035 : 0;
+  const warmBloomOpacity = transitionKind === 'warm_bloom' ? clamp01(1 - sceneTimeSec / 0.28) * 0.38 : 0;
   const grainTick = Math.floor(frame / Math.max(1, fps / 24));
   const imageStyle: React.CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' };
   const chapterOpacity = clamp01(sceneTimeSec / 0.65) * clamp01((Math.min(3.8, sceneDurationSec) - sceneTimeSec) / 0.8);
+  const chapterTop = chapterPosition === 'top_left' ? (letterbox ? barHeight + 34 : 52) : height * 0.39;
   return <div style={{ position: 'relative', width, height, overflow: 'hidden', background: '#090a0c' }}>
-    <div style={{ position: 'absolute', inset: 0, transform: 'translate(' + camera.x * width / 1920 + 'px,' + camera.y * height / 1080 + 'px) scale(' + camera.scale + ')', filter: grades[colorGrade] }}>
-      {prevArtAsset && fade < 1 && <Img src={staticFile(prevArtAsset)} style={imageStyle} />}
-      <Img src={staticFile(artAsset)} style={{ ...imageStyle, opacity: prevArtAsset ? fade : 1 }} />
+    <div style={{ position: 'absolute', inset: 0, transform: 'translate(' + camera.x * width / 1920 + 'px,' + camera.y * height / 1080 + 'px) rotate(' + camera.rot.toFixed(3) + 'deg) scale(' + (camera.scale + entryZoomBoost).toFixed(4) + ')', filter: grades[colorGrade] }}>
+      {videoAsset ? (
+        <OffthreadVideo src={staticFile(videoAsset)} muted playbackRate={videoPlaybackRate} startFrom={videoStartFrom} style={imageStyle} />
+      ) : (
+        <>
+          {prevArtAsset && fade < 1 && <Img src={staticFile(prevArtAsset)} style={imageStyle} />}
+          {artAsset && <Img src={staticFile(artAsset)} style={{ ...imageStyle, opacity: prevArtAsset ? fade : 1 }} />}
+        </>
+      )}
     </div>
     {children}
+    {atmosphereOverlay}
+    {warmBloomOpacity > 0.01 && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: 'radial-gradient(circle at 48% 42%, rgba(255, 184, 96, 0.85), rgba(226, 62, 48, 0.25) 60%, transparent 100%)', opacity: warmBloomOpacity, mixBlendMode: 'screen' }} />}
     <svg viewBox={`0 0 ${width} ${height}`} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
       <defs>
         <filter id={id + 'grain'}><feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="3" seed={grainTick % 97} /><feColorMatrix type="saturate" values="0" /></filter>
@@ -77,7 +98,7 @@ export const CinemaArtStage: React.FC<CinemaArtStageProps> = ({ artAsset, prevAr
       {filmGrain && <rect width={width} height={height} filter={'url(#' + id + 'grain)'} opacity="0.055" style={{ mixBlendMode: 'soft-light' }} />}
       {letterbox && <g fill="#050505"><rect width={width} height={barHeight} /><rect y={height - barHeight} width={width} height={barHeight} /></g>}
     </svg>
-    {chapter && <div style={{ position: 'absolute', top: height * 0.39, left: width * 0.1, right: width * 0.1, textAlign: 'center', opacity: chapterOpacity, color: '#efe4c8', fontFamily: 'Georgia, "Noto Serif CJK SC", serif', fontSize: portrait ? 42 : 52, letterSpacing: portrait ? 4 : 12, overflowWrap: 'anywhere', transform: 'translateY(' + (1 - chapterOpacity) * 12 + 'px)', textShadow: '0 2px 6px #000' }}>{chapter}</div>}
+    {chapter && <div style={{ position: 'absolute', top: chapterTop, left: chapterPosition === 'top_left' ? width * 0.06 : width * 0.1, right: width * 0.1, textAlign: chapterPosition === 'top_left' ? 'left' : 'center', opacity: chapterOpacity, color: '#efe4c8', fontFamily: 'Georgia, "Noto Serif CJK SC", serif', fontSize: portrait ? 42 : chapterPosition === 'top_left' ? 44 : 52, letterSpacing: portrait ? 4 : chapterPosition === 'top_left' ? 8 : 12, overflowWrap: 'anywhere', transform: 'translateY(' + (1 - chapterOpacity) * 12 + 'px)', textShadow: '0 4px 18px rgba(0, 0, 0, 0.94), 0 1px 4px #000' }}>{chapter}</div>}
   </div>;
 };
 

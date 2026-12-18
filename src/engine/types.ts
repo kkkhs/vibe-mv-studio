@@ -169,6 +169,7 @@ export interface SceneSpec {
   cameraShot?: CameraShot;
   cameraMotion?: CameraMotion;
   artAsset?: string;
+  videoAsset?: string;
   chapter?: string;
   /** A single long lyric may extend a scene to 6.5 seconds. */
   longLineException?: boolean;

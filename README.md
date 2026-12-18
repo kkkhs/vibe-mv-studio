@@ -74,7 +74,7 @@ The video is saved to `songs/demo_starlight/renders/demo_starlight_1080p60.mp4`.
 
 ## Use your own song
 
-Only have one picture and one MP3, with no LRC? The picture guides the character and mood; it will not be stretched across the song. Without an image tool, the assistant writes multiple animated scenes in `PixelCanvas` or `ComicStage`. With one, it makes a consistent set of illustrated scenes for `CinemaArtStage`. Ask for or check lyrics first; for an instrumental or subtitle-free MV, align without `--lrc`, set `instrumental: true` and `lyrics: []`, then audit with `--instrumental`. Scenes follow the beats and energy in `beats.json`. After rendering, run `npm run verify:render` to check that the output is an actual changing video with audio.
+Only have a video file or an MP3 without LRC? When starting from a local `.mp4`/`.mkv`/`.mov` with soft or hardcoded subtitles, pass `--auto-lrc` (and optional `--lrc-lang auto|zh|en|bilingual`) to `scripts/align_audio.py` or run `scripts/extract_lrc.py` directly (extracts text tracks first, falls back to pixel-diff skipped OCR via macOS Vision / RapidOCR / WinRT, or optional `--asr-fallback`). If you only have a reference picture and an MP3 with no lyrics, the picture guides character and mood without being stretched across the song: without an image tool, the assistant writes animated scenes in `PixelCanvas` or `ComicStage`; with one, it generates storyboard illustrations for `CinemaArtStage` layered with `LivingSubjectLayer`, `AtmosphereLayers.tsx` (`SpotlightBeams`, `DriftingSmokePlumes`, `TumblingCards3D`, `PerspectiveGridFloor`, `ComicLightningFx`), and `MotionLayers.tsx` (`CelSpriteLayer`, `ParallaxLayer`, `ComicSfxBurst`). For instrumental or subtitle-free MVs, align without `--lrc`, set `instrumental: true` and `lyrics: []`, then audit with `--instrumental`. After rendering, run `npm run verify:render` to check that the output is an actual changing video with audio.
 
 Give your assistant local audio and LRC lyrics. Ask it to read the whole song, choose a look, write the storyboard and show keyframes before rendering. Full songs are supported; read all lyrics even when making an excerpt.
 
@@ -82,6 +82,8 @@ Write the storyboard and scenes under `songs/<slug>/` and register them in `song
 
 ```bash
 python3 scripts/align_audio.py --song my_song --audio /path/song.wav --lrc /path/song.lrc --bpm 110 --json
+# Or extract soft/hardcoded subtitles automatically from a local music video:
+python3 scripts/align_audio.py --song my_song --audio /path/mv.mkv --bpm 110 --auto-lrc --lrc-lang auto --json
 npm run audit:song -- --song my_song --strict --v4
 npm run typecheck
 npx remotion still src/index.ts MySongMV songs/my_song/renders/check.png --frame=90
@@ -100,5 +102,6 @@ Aim for one lyric line per scene, at most two, and ≤4.8s per scene. A marked l
 - [Quality gates](./docs/QUALITY_GATES.md)
 - [Aspect presets](./src/presets/aspects.ts)
 - [Comic Stage](./src/engine/ComicStage.tsx) / [Cinema Stage](./src/engine/CinemaArtStage.tsx)
+- [Motion & Atmosphere Layers](./src/engine/AtmosphereLayers.tsx) / [Sprite Prep](./scripts/prepare_sprite.py) / [Auto LRC](./scripts/extract_lrc.py)
 
 [MIT](./LICENSE)
